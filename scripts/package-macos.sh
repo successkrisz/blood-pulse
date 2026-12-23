@@ -22,10 +22,10 @@ plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$plist"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-lipo -verify_arch arm64 "$app/Contents/MacOS/Pulse"
+lipo "$app/Contents/MacOS/Pulse" -verify_arch arm64
 
 install -m 755 build/pulse "$out/$cli"
-lipo -verify_arch arm64 "$out/$cli"
+lipo "$out/$cli" -verify_arch arm64
 codesign --verify --strict "$out/$cli"
 "$out/$cli" --help | grep -q Pomodoro
 
