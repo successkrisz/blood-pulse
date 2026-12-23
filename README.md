@@ -1,6 +1,21 @@
-# Pulse
+<h1 align="center">🩸 Pulse</h1>
 
-A blood-themed Pomodoro for Apple silicon Macs. Open the native Blood UI with `open build/Pulse.app` or run the CLI from this directory. The self-contained app can be moved by itself. Both interfaces use the same compiled Blood code and saved timer.
+<p align="center">
+  <strong>Everyone needs a bloody Pomodoro app.</strong><br>
+  <em>Pun intended.</em>
+</p>
+
+<p align="center">
+  <img src="docs/pulse.png" width="360" alt="Pulse running a focus session with 18 minutes and 22 seconds left, a partially drained blood-red dial, and two sessions complete">
+</p>
+
+<p align="center">
+  <a href="https://github.com/successkrisz/blood-pulse/releases/latest">Download for Apple silicon</a> ·
+  <a href="#cli">Use the CLI</a> ·
+  <a href="#build-and-test">Build from source</a>
+</p>
+
+Pulse is written in [Blood](https://blood-lang.org/). Start a 25-minute focus session in Terminal, watch the blood drain from the dial, and take a break when the bell rings. The Mac window, menu bar, and CLI all share one timer.
 
 ## Menu bar
 
@@ -9,6 +24,8 @@ While Pulse is running, a drop and the time remaining appear in the macOS menu b
 Closing the window with the red button or ⌘W keeps the timer and alerts running. Choose **Show Pulse** from the countdown menu or click the Dock icon to reopen the window. Choose **Quit Pulse** to exit the app and remove the menu bar item. Quit leaves an active deadline saved.
 
 ## CLI
+
+From a source build, run these commands in the project directory. If you downloaded the standalone binary, use its path in place of `./build/pulse`.
 
 ```sh
 ./build/pulse start
