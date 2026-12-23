@@ -1,0 +1,227 @@
+namespace pulse
+
+priv fn ink(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+priv fn fixed(pt: f32) -> ui.Sizing { ui.Sizing.fixed(pt) }
+
+priv fn center(w: f32, h: f32) -> ui.Box {
+    ui.Box { w: fixed(w), h: fixed(h), align: .Center, justify: .Center }
+}
+
+priv fn gap(mut v: ui.View<Action>, key: str, h: f32) {
+    v.spacer(key, fixed(1.0), fixed(h))
+}
+
+priv fn label(mut v: ui.View<Action>, key: str, text: str, w: f32, h: f32, pt: f32, face: u8, color: u32) {
+    let style = v.style(ui.Style { font: ui.Font.aligned(pt, face, .Center), color: .Some(ink(color)), text_trim: .Cap })
+    v.text_box(key, text, fixed(w), fixed(h), style)
+}
+
+priv fn circle_button(mut v: ui.View<Action>, key: str, name: str, symbol: str, size: f32, action: Action) {
+    let style = v.style(ui.Style {
+        radius: size/2.0, bg: .Some(ink(if size > 40.0 { 0x301922 } else { 0x2a1921 })),
+        border: .Some(ink(0x432d34)), border_w: 1.0,
+        pressed_opacity: .Some(0.68)
+    })
+    v.row(key, ui.Box { style, ..center(size, size) }) { mut v =>
+        v.on_click(action)
+        v.describe(0, name)
+        v.system_symbol("glyph", symbol, size * 0.75, size * 0.41, 1, .Color(ink(0xffdae0)))
+        v.decorative()
+    }
+}
+
+priv fn segment(mut v: ui.View<Action>, name: str, selected: bool, action: Action) {
+    let color = if selected { 0xffffffu32 } else { 0xc8a9b0u32 }
+    let bg = if selected { ink(0x932039) } else { ui.Color.clear() }
+    let style = v.style(ui.Style {
+        radius: 18.5, bg: .Some(bg), color: .Some(ink(color)), pressed_opacity: .Some(0.68),
+        font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), text_trim: .Cap, pad: ui.Insets.zero()
+    })
+    v.button_box(name, name, .Fill, fixed(37.0), style, action)
+}
+
+priv fn header(s: Panel, mut v: ui.View<Action>) {
+    v.row("header", ui.Box { w: fixed(366.0), h: fixed(38.0), align: .Center, gap: 9.0 }) { mut v =>
+        v.spacer("brand", fixed(17.0), fixed(30.0))
+        label(mut v, "name", "Pulse", 92.0, 38.0, 31.0, 16, 0xffffff)
+        v.space()
+        circle_button(mut v, "sound", if s.sound { "Mute bell" } else { "Enable bell" },
+            if s.sound { "speaker.wave.2.fill" } else { "speaker.slash.fill" }, 38.0, .Sound)
+        circle_button(mut v, "gear", "Session lengths", "gearshape", 38.0, .Settings)
+    }
+    gap(mut v, "aboveModes", 24.0)
+    let rail = v.style(ui.Style { radius: 22.5, bg: .Some(ui.Color.from_rgb(0, 0.28)),
+        border: .Some(ink(0x37212a)), border_w: 1.0 })
+    v.row("modes", ui.Box { style: rail, pad: ui.Insets.all(4.0), ..center(366.0, 45.0) }) { mut v =>
+        segment(mut v, "Focus", s.timer.phase == 0, .Focus)
+        segment(mut v, "Short break", s.timer.phase == 1, .Short)
+        segment(mut v, "Long break", s.timer.phase == 2, .Long)
+    }
+}
+
+priv fn remaining_fraction(t: Timer) -> f32 { t.remaining.to_f32() / duration(t).to_f32() }
+
+priv fn ticks(mut c: ui.canvas.Ctx, fraction: f32) {
+    for i in 0..60 {
+        let major = i % 5 == 0
+        let color = if i.to_f32() >= fraction * 60.0 { ink(0x502231) } else if major { ink(0xff8290) } else { ink(0xff3d53) }
+        let a = std.f32.TAU * i.to_f32() / 60.0
+        let x = std.f32.sin(a)
+        let y = -std.f32.cos(a)
+        let r: f32 = if major { 152.0 } else { 147.0 }
+        c.line(ui.canvas.Pt.new(155.0 + x*144.0, 155.0 + y*144.0),
+            ui.canvas.Pt.new(155.0 + x*r, 155.0 + y*r), ui.canvas.StrokeStyle { width: 2.0, ink: color, caps: ui.CAP_ROUND })
+    }
+}
+
+priv fn clock_text(t: Timer) -> str {
+    let secs = (t.remaining + 999) / 1000
+    "${pad(secs / 60)}:${pad(secs % 60)}"
+}
+
+priv fn dial(s: Panel, mut v: ui.View<Action>) {
+    let t = s.timer
+    let time = clock_text(t)
+    let status = if t.deadline > 0 { "Running" } else if t.remaining < duration(t) { "Paused" } else { "Ready" }
+    v.stack("dial", ui.Box.fixed(310.0,310.0)) { mut v =>
+        v.canvas("ticks", ui.Size { w: 310.0, h: 310.0 }) { mut c, _ => ticks(mut c, remaining_fraction(t)) }
+        v.col("vessel", center(310.0,310.0)) { mut v =>
+            v.image("liquid", ui.Size { w: 274.0, h: 274.0 }, s.glass)
+        }
+        v.col("readout", ui.Box { align: .Center, ..ui.Box.fixed(310.0,310.0) }) { mut v =>
+            gap(mut v, "top", 78.0)
+            v.system_symbol("ecg", "waveform.path.ecg", 36.0, 24.0, 1, .Color(ink(0xffffff)))
+            label(mut v, "time", time, 274.0, 96.0, if time.len() == 5 { 72.0 } else { 61.0 }, 17, 0xffffff)
+            label(mut v, "status", status, 160.0, 18.0, 15.0, ui.FACE_MEDIUM, 0xffffff)
+        }
+    }
+}
+
+priv fn controls(t: Timer, mut v: ui.View<Action>) {
+    let running = t.deadline > 0
+    let title = if running { "Pause" } else if t.remaining < duration(t) { "Resume" } else { "Start" }
+    v.row("controls", ui.Box { gap: 18.0, ..center(366.0, 54.0) }) { mut v =>
+        circle_button(mut v, "reset", "Reset interval", "arrow.counterclockwise", 52.0, .Reset)
+        let style = v.style(ui.Style { radius: 27.0, pressed_opacity: .Some(0.68),
+            border_w: 1.0, border: .Some(ink(0xf26578)), gradient: .Some(ui.Gradient { from: ink(0xff4056), to: ink(0xca002e), vertical: true, rim_alpha: 0.22 }) })
+        v.row("play", ui.Box { style, gap: 8.0, ..center(174.0,54.0) }) { mut v =>
+            v.on_click(Action.Start)
+            v.describe(0, title)
+            v.system_symbol("toggle", if running { "pause.fill" } else { "play.fill" }, 19.0, 16.0, 0, .Color(ink(0xffffff)))
+            v.decorative()
+            let width = v.measure_text(title, ui.Font.sized(19.0, ui.FACE_SEMIBOLD))
+            label(mut v, "verb", title, width + 2.0, 30.0, 19.0, ui.FACE_SEMIBOLD, 0xffffff)
+        }
+        circle_button(mut v, "skip", "Skip interval", "forward.end.fill", 52.0, .Skip)
+    }
+    gap(mut v, "aboveCount", 29.0)
+    let count = t.completed % 4
+    let full = t.phase == 2 && t.completed > 0 && count == 0
+    let noun = if t.completed == 1 { "session" } else { "sessions" }
+    let text = "${t.completed} focus $noun complete"
+    v.row("progress", ui.Box { gap: 5.0, ..center(400.0, 18.0) }) { mut v =>
+        for i in 0..4 {
+            let lit = full || i < count
+            v.system_symbol("drop$i", if lit { "drop.fill" } else { "drop" }, 14.0, 13.0, 1,
+                .Color(if lit { ink(0xff3d53) } else { ink(0xc8a9b0) }))
+        }
+        let width = v.measure_text(text, ui.Font.sized(13.0, ui.FACE_MEDIUM))
+        label(mut v, "total", text, width + 14.0, 18.0, 13.0, ui.FACE_MEDIUM, 0xc8a9b0)
+    }
+}
+
+priv fn dialog_button(mut v: ui.View<Action>, key: str, text: str, width: f32, primary: bool, action: Action) {
+    let style = v.style(ui.Style { bg: .Some(if primary { ink(0x39242d) } else { ink(0x36212b) }),
+        color: .Some(ink(0xffffff)), radius: 8.0, pad: ui.Insets.zero(), pressed_opacity: .Some(0.68),
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), text_trim: .Cap })
+    v.button_box(key, text, fixed(width), fixed(24.0), style, action)
+}
+
+priv fn dialog(s: Panel, mut v: ui.View<Action>) {
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0,0.78)) })
+    v.col("modal", ui.Box { style: shade, ..center(430.0,666.0) }) { mut v =>
+        if s.error {
+            v.key(.Enter, ui.Mods {}, Action.Retry)
+        } else {
+            v.key(.Escape, ui.Mods {}, Action.Cancel)
+            v.key(.Enter, ui.Mods {}, Action.Save)
+        }
+        let sheet = v.style(ui.Style { radius: 18.0, bg: .Some(ink(0x210c14)),
+            border_w: 1.0, border: .Some(ink(0x57343e)) })
+        v.col("sheet", ui.Box { style: sheet, w: fixed(304.0), gap: 16.0, pad: ui.Insets.all(24.0) }) { mut v =>
+            v.describe_dialog()
+            if s.error {
+                label(mut v, "error", "Timer unavailable", 256.0, 24.0, 18.0, 2, 0xffffff)
+                label(mut v, "help", "Check timer.json and write access.", 256.0, 20.0, 13.0, 0, 0xc8a9b0)
+                dialog_button(mut v, "retry", "Retry", 256.0, true, .Retry)
+            } else {
+                label(mut v, "heading", "Session lengths", 132.0, 21.0, 17.0, 3, 0xffffff)
+                for i in 0..3 {
+                    let name = match i { 0 => "Focus", 1 => "Short break", _ => "Long break" }
+                    v.row(name, ui.Box { gap: 8.0, ..center(256.0, 24.0) }) { mut v =>
+                        let style = v.style(ui.Style { font: ui.Font.sized(13.0, 0), color: .Some(ink(0xffffff)) })
+                        v.text_box("phase", name, .Fill, fixed(24.0), style)
+                        let minutes = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_TABULAR_MONO, .Right), color: .Some(ink(0xff8290)) })
+                        v.text_box("minutes", "${s.draft[i]} min", fixed(65.0), fixed(24.0), minutes)
+                        let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(0x36212b)) })
+                        v.col("stepper", ui.Box { style: st, ..center(20.0, 24.0) }) { mut v =>
+                            for j in 0..2 {
+                                let up = j == 0
+                                let verb = if up { "Increase" } else { "Decrease" }
+                                v.row(verb, center(20.0, 12.0)) { mut v =>
+                                    v.on_click(Action.Change { index: i, up })
+                                    v.describe(0, "$verb $name")
+                                    v.system_symbol("arrow", if up { "chevron.up" } else { "chevron.down" },
+                                        12.0, 10.0, 3, .Color(ink(0xb7abb2)))
+                                    v.decorative()
+                                }
+                            }
+                        }
+                    }
+                }
+                label(mut v, "note", "Saving resets the current interval.", 204.0, 16.0, 13.0, 0, 0xc8a9b0)
+                v.row("buttons", ui.Box { h: fixed(24.0) }) { mut v =>
+                    dialog_button(mut v, "cancel", "Cancel", 66.0, false, .Cancel)
+                    v.space()
+                    dialog_button(mut v, "save", "Save", 54.0, true, .Save)
+                }
+            }
+        }
+    }
+}
+
+priv fn help(s: Panel, mut v: ui.View<Action>) {
+    if s.tooltip.is_none() { return }
+    let content = ui.key("panel").child("content")
+    let header_id = content.child("header")
+    let controls_id = content.child("controls")
+    let modes = content.child("modes")
+    let id = s.tooltip
+    let y: f32 = 95.0
+    let x: f32 = 310.0
+    let text = if id == header_id.child("gear") {
+        "Session lengths"
+    } else if id == header_id.child("sound") {
+        x = 278.0
+        if s.sound { "Mute bell" } else { "Enable bell" }
+    } else if id == controls_id.child("skip") {
+        y = 580.0
+        "Skip interval"
+    } else if id == controls_id.child("reset") {
+        y = 580.0
+        x = 45.0
+        "Reset interval"
+    } else {
+        y = 161.0
+        x = 100.0
+        let phase = if id == modes.child("Focus") { "Focus" } else if id == modes.child("Short break") {
+            "Short break"
+        } else if id == modes.child("Long break") { "Long break" } else { return }
+        "Select $phase and reset the interval"
+    }
+    let pad = ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }
+    v.col("help", ui.Box { pad, ..ui.Box.fill() }) { mut v =>
+        ui.kit.tooltip(mut v, "tip", text, .Dark)
+    }
+}

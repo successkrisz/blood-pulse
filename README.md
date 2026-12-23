@@ -1,6 +1,6 @@
 # Pulse
 
-A blood-themed Pomodoro for Apple silicon Macs. Open the built app with `open build/Pulse.app` or run the CLI from this directory. The app bundles the same Blood executable and can be moved by itself.
+A blood-themed Pomodoro for Apple silicon Macs. Open the native Blood UI with `open build/Pulse.app` or run the CLI from this directory. The self-contained app can be moved by itself. Both interfaces use the same compiled Blood code and saved timer.
 
 ```sh
 ./build/pulse start
@@ -26,11 +26,22 @@ Data lives in `~/Library/Application Support/PulsePomodoro/timer.json`. Set `PUL
 
 ## Build and test
 
-Use Apple command line tools and [Blood](https://blood-lang.org/) 0.0.19. Make prefers the workspace compiler at `.tools/.blood/bin/blood`, then looks on PATH.
+Use Apple command line tools and [Blood](https://blood-lang.org/) 0.0.19. Make prefers the workspace compiler at `.tools/.blood/bin/blood`, then looks on PATH. The first build requires network access to fetch the official Blood UI dependencies pinned in `package.lock`.
 
 ```sh
 make
 make test
 ```
 
-The build uses local ad-hoc signing. The timer, state transactions, command handling, and terminal display live in main.blood. host.c provides clock, sleep, terminal detection, locking and atomic replacement. mac/Pulse.swift uses SwiftUI and AppKit for the native window and reads newline-delimited snapshots from the bundled CLI. The integration suite uses a temporary directory, including intentional invalid input and damaged data cases.
+The build uses local ad-hoc signing and requires no Swift compiler. The executable detects the app bundle at launch. In the Mac app it opens a Blood `ui.Window` and runs the timer in-process. In a terminal it runs the CLI.
+
+| File | Responsibility |
+| --- | --- |
+| `main.blood` | Shared timer logic, state transactions, CLI and application entry point |
+| `gui.blood` | Blood UI scene, event handling, drawing schedule and state synchronization |
+| `panel.blood` | Native controls, accessibility labels, keyboard shortcuts, dial ticks and settings |
+| `reservoir.blood` | Retina background, glass, liquid animation and bubbles |
+| `mac/system.m` | macOS bundle detection, window flags, sound preferences, Reduce Motion and alerts |
+| `host.c` | Clock, sleep, terminal detection, file locking and atomic replacement |
+
+The Blood tests exercise the timer and native scene with a headless window. The CLI integration suite uses a temporary directory, including intentional invalid input and damaged data cases.

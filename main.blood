@@ -2,6 +2,11 @@ namespace pulse
 
 priv extern service Host {
     fn now() -> u64 = "pulse_now"
+    fn bundled() -> i32 = "pulse_bundled"
+    fn setup() -> i32 = "pulse_setup"
+    fn reduced() -> i32 = "pulse_reduced"
+    fn chime(sound: i32) = "pulse_chime"
+    fn sound(enabled: i32) = "pulse_sound"
     fn wait() = "pulse_wait"
     fn terminal() -> i32 = "pulse_terminal"
     fn lock(path: std.ffi.CStr) -> i32 = "pulse_lock"
@@ -9,7 +14,7 @@ priv extern service Host {
     fn commit(tmp: std.ffi.CStr, path: std.ffi.CStr) -> i32 = "pulse_commit"
 }
 
-@derive(Copy, std.Json)
+@derive(Copy, Eq, std.Json)
 priv struct Timer {
     phase: u64 = 0
     completed: u64 = 0
@@ -128,8 +133,7 @@ priv fn run() -> u8 needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
         std.sys.Stdio.write_out("♥ Pulse  ·  Pomodoro\n  pulse [status|start|pause|reset|skip|focus|short|long|watch|json]\n  pulse set FOCUS SHORT LONG   (1–120 minutes each, resets current phase)\n  watch refreshes until interrupted. Start each phase manually.\n")?
         return if cmd == "--help" || cmd == "help" || cmd == "-h" { 0 } else { 2 }
     }
-    let home = std.sys.Env.var("HOME") ?? ""
-    let dir = std.sys.Env.var("PULSE_HOME") ?? "$home/Library/Application Support/PulsePomodoro"
+    let dir = data_dir()
     let color = std.sys.Env.var("NO_COLOR").is_none() && Host.terminal() == 1
     let last = ""
     let bells: Option<u64> = .None
@@ -161,7 +165,9 @@ priv fn run() -> u8 needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    provide { Host } { run()? }
+    provide { Host, ui.WindowHost } {
+        if Host.bundled() != 0 { gui() } else { run()? }
+    }
 }
 
 test "repeated start keeps deadline and pause freezes milliseconds" {
@@ -207,4 +213,9 @@ test "skip and reset never earn credit" {
     assert t.remaining == 900000
     update(mut t, 1000, "skip")
     assert t.phase == 0
+}
+
+priv fn data_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    std.sys.Env.var("PULSE_HOME") ?? "$home/Library/Application Support/PulsePomodoro"
 }

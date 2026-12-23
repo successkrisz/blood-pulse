@@ -1,0 +1,145 @@
+namespace pulse
+
+@derive(Copy, Eq)
+priv enum Action { Start, Reset, Skip, Focus, Short, Long, Sound, Settings, Cancel, Save, Change { index: u64, up: bool }, Retry }
+
+priv struct Panel {
+    timer: Timer = Timer {}
+    actions: Vec<Action> = []
+    tooltip: ui.Id = ui.Id.none()
+    sound: bool = true
+    settings: bool = false
+    draft: [u64; 3] = [25, 5, 15]
+    error: bool = false
+    background: ui.ImageId = ui.ImageId.none()
+    glass: ui.ImageId = ui.ImageId.none()
+}
+
+impl ui.App<Action> for Panel {
+    fn draw(s: Panel, mut v: ui.View<Action>) {
+        if !s.settings && !s.error { v.key(.Space, ui.Mods {}, Action.Start) }
+        v.stack("panel", ui.Box.fixed(430.0, 666.0)) { mut v =>
+            v.image("backdrop", ui.Size { w: 430.0, h: 666.0 }, s.background)
+            v.col("content", ui.Box { align: .Center, ..ui.Box.fixed(430.0,666.0) }) { mut v =>
+                gap(mut v, "titlebar", 47.0)
+                header(s, mut v)
+                gap(mut v, "above", 28.0)
+                dial(s, mut v)
+                gap(mut v, "below", 28.0)
+                controls(s.timer, mut v)
+            }
+            if s.settings || s.error { dialog(s, mut v) } else { help(s, mut v) }
+        }
+    }
+
+    fn on(mut s: Panel, msg: Action, mut cmds: ui.Cmds<Action>) {
+        s.actions.push(msg)
+    }
+}
+
+priv fn refresh(mut s: Panel, dir: str, action: str, notify: bool) needs { Host, std.sys.Fs } {
+    let args: Vec<str> = []
+    if action == "set" { args = ["set", "${s.draft[0]}", "${s.draft[1]}", "${s.draft[2]}"] }
+    let result = provide { std.mem.Arena } { transact(dir, action, args) ?? .None }
+    let .Some(t) = result else { s.error = true; return }
+    if notify && s.timer.bells != t.bells { Host.chime(if s.sound { 1 } else { 0 }) }
+    s.error = false
+    s.timer = t
+}
+
+priv fn handle(mut s: Panel, dir: str, msg: Action) needs { Host, std.sys.Fs } {
+    if s.error {
+        if msg == .Retry { refresh(mut s, dir, "status", false) }
+        return
+    }
+    if s.settings {
+        match msg {
+            .Cancel => s.settings = false
+            .Save => { refresh(mut s, dir, "set", true); s.settings = false }
+            .Change { index, up } => {
+                let value = s.draft[index]
+                if up && value < 120 { s.draft[index] = value + 1 }
+                if !up && value > 1 { s.draft[index] = value - 1 }
+            }
+            _ => ()
+        }
+        return
+    }
+    let command = match msg {
+        .Start => if s.timer.deadline > 0 { "pause" } else { "start" }
+        .Reset => "reset"
+        .Skip => "skip"
+        .Focus => if s.timer.phase == 0 { return } else { "focus" }
+        .Short => if s.timer.phase == 1 { return } else { "short" }
+        .Long => if s.timer.phase == 2 { return } else { "long" }
+        .Sound => { s.sound = !s.sound; Host.sound(if s.sound { 1 } else { 0 }); return }
+        .Settings => { s.draft = [s.timer.focus, s.timer.short, s.timer.long]; s.settings = true; return }
+        _ => return
+    }
+    refresh(mut s, dir, command, true)
+}
+
+priv fn gui() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, Host } {
+    let sh = ui.Window.open(430.0, 666.0, "Pulse", .Dark, .Standard {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let _ = sh.font(16, ".AppleSystemUIFontSerif", 2)
+    let _ = sh.font(17, ".AppleSystemUIFontRounded", 1)
+    let _ = sh.font_features(17, "tnum")
+    let scene = ui.Scene.open<Action>(160, 430.0, 666.0)
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let panel = Panel { sound: Host.setup() != 0, background: make_background(mut sh) }
+    let glass = make_glass()
+    let dir = data_dir()
+    refresh(mut panel, dir, "status", false)
+    let next_sync = Host.now() + 200
+    let next_frame: u64 = 0
+    let reduced = Host.reduced() != 0
+    let hover = ui.Id.none()
+    let since = Host.now()
+    let dirty = true
+    loop {
+        let now = Host.now()
+        if hover != scene.hovered() {
+            hover = scene.hovered()
+            since = now
+            panel.tooltip = ui.Id.none()
+            scene.invalidate()
+        }
+        if !hover.is_none() && panel.tooltip.is_none() && now >= since + 600 {
+            panel.tooltip = hover
+            scene.invalidate()
+        }
+        if now >= next_sync || next_sync > now + 200 {
+            next_sync = now + 200
+            reduced = Host.reduced() != 0
+            let previous = panel.timer
+            if !panel.error { refresh(mut panel, dir, "status", true) }
+            dirty = dirty || previous != panel.timer || panel.error
+        }
+        if !panel.actions.is_empty() {
+            let actions = std.mem.take(mut panel.actions)
+            for msg in actions { handle(mut panel, dir, msg) }
+            dirty = true
+        }
+        let animate = panel.timer.deadline != 0 && !reduced && !panel.error
+        if dirty || (animate && now >= next_frame) {
+            let angle = if animate { (now % 448799).to_f32() * 0.0014 } else { 0.4 }
+            fill_glass(mut glass, remaining_fraction(panel.timer), angle)
+            panel.glass = sh.replace_image(panel.glass, glass.pixels.view_of(), 548, 548)
+            scene.invalidate()
+            dirty = false
+            next_frame = now + 42
+        }
+        let frame = scene.step_host(panel, mut sh)
+        if !(frame is .Idle) || sh.has_pending_submit() {
+            let _ = sh.present(mut scene, frame, scene.wants_frame())
+        }
+        let wake = if animate { std.num.min(next_frame, next_sync) } else { next_sync }
+        let after = Host.now()
+        let wait = if wake > after { std.num.min(wake - after, 200) } else { 0 }
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        if !sh.poll_inputs(wait, mut into, mut scene, mut panel, ui.OutlineText {}) { break }
+    }
+    0
+}

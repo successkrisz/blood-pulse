@@ -1,0 +1,41 @@
+namespace pulse
+
+test "native layout keeps the reservoir and buttons in their original positions" {
+    let scene = ui.Scene.open<Action>(160, 430.0, 666.0)
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let panel = Panel {}
+    let _ = scene.step(panel, mut shell, ui.OutlineText {})
+    let content = ui.key("panel").child("content")
+    let dial_id = content.child("dial").child("vessel").child("liquid")
+    assert scene.rect_of(dial_id) == .Some(ui.Rect.new(78.0, 200.0, 274.0, 274.0))
+    let start = content.child("controls").child("play")
+    assert scene.rect_of(start) == .Some(ui.Rect.new(128.0, 520.0, 174.0, 54.0))
+    let title = scene.rect_of(content.child("header").child("name")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+    assert title.w >= 90.0
+}
+
+test "native modal blocks Space and routes Escape and Return" {
+    let scene = ui.Scene.open<Action>(160, 430.0, 666.0)
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let panel = Panel { settings: true }
+    let _ = scene.step(panel, mut shell, ui.OutlineText {})
+    scene.input(mut panel, .Key { key: .Space })
+    assert panel.actions.is_empty()
+    scene.input(mut panel, .Key { key: .Escape })
+    assert panel.actions.len() == 1 && panel.actions[0] == .Cancel
+    scene.input(mut panel, .Key { key: .Enter })
+    assert panel.actions.len() == 2 && panel.actions[1] == .Save
+    panel.settings = false
+    scene.invalidate()
+    let _ = scene.step(panel, mut shell, ui.OutlineText {})
+    scene.input(mut panel, .Key { key: .Space })
+    assert panel.actions.len() == 3 && panel.actions[2] == .Start
+}
+
+test "native clock rounds up and supports three-digit minutes" {
+    assert clock_text(Timer { remaining: 1 }) == "00:01"
+    assert clock_text(Timer { remaining: 7200000 }) == "120:00"
+    assert remaining_fraction(Timer { remaining: 750000 }) == 0.5
+}

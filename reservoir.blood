@@ -1,0 +1,144 @@
+namespace pulse
+
+// The two static glass layers are sampled at Retina resolution. Only the
+// meniscus and the boundary between the layers move while the clock runs.
+@derive(Copy)
+priv struct RGB { r: f32, g: f32, b: f32 }
+
+priv fn rgb(hex: u32) -> RGB {
+    RGB { r: (hex >> 16).to_f32(), g: ((hex >> 8) & 255).to_f32(), b: (hex & 255).to_f32() }
+}
+
+priv fn mix(a: RGB, b: RGB, amount: f32) -> RGB {
+    let k = std.f32.clamp(amount, 0.0, 1.0)
+    RGB { r: a.r + k * (b.r - a.r), g: a.g + k * (b.g - a.g), b: a.b + k * (b.b - a.b) }
+}
+
+priv fn radius(x: f32, y: f32) -> f32 { std.f32.sqrt(x*x + y*y) }
+
+priv fn backdrop(x: f32, y: f32) -> RGB {
+    let d = (radius(x, y + 4.0) - 60.0) / 162.5
+    let base = mix(mix(rgb(0x400916), rgb(0x1d0b12), d), rgb(0x12090f), d - 1.0)
+    let glow = (radius(x, y - 12.0) - 137.0) / 23.0
+    let result = mix(base, rgb(0xd00030), 0.26 / (1.0 + std.f32.exp(glow)))
+    let dx = std.num.max(0.0, std.f32.abs(x) - 60.0)
+    let halo = (radius(dx, y - 216.0) - 27.0) / 10.0
+    let bg = mix(result, rgb(0xff3d53), 0.23 / (1.0 + std.f32.exp(halo)))
+    // The title drop is part of the static backdrop.
+    let h = y + 284.0
+    if h < -0.5 || h > 27.0 || x > -160.0 { return bg }
+    let dx = std.f32.abs(x + 171.5)
+    let width = 0.55 + h * (0.73 - h * 0.013)
+    let dist = if h < 17.0 { std.num.max(-h, dx - width) } else { radius(dx, h - 17.0) - 9.2 }
+    let top = mix(rgb(0xff8290), rgb(0xff3d53), h / 13.0)
+    mix(bg, mix(top, rgb(0xb90025), (h - 13.0) / 14.0), 0.5 - dist * 1.8)
+}
+
+priv fn put_pixel(mut data: Vec<u8>, color: RGB) {
+    data.push((color.r + 0.5).to_u8())
+    data.push((color.g + 0.5).to_u8())
+    data.push((color.b + 0.5).to_u8())
+    data.push(255)
+}
+
+priv fn make_background(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
+    let data: Vec<u8> = Vec.with_capacity(860 * 1332 * 4)
+    for row in 0..1332 {
+        for col in 0..860 {
+            put_pixel(mut data, backdrop(col.to_f32() * 0.5 - 214.75, row.to_f32() * 0.5 - 336.75))
+        }
+    }
+    sh.upload_image(data.view_of(), 860, 1332)
+}
+
+priv struct Glass {
+    empty: Vec<u8>
+    full: Vec<u8>
+    pixels: Vec<u8>
+}
+
+priv fn blood_color(y: f32) -> RGB {
+    let t = y * 3.0 / 274.0
+    let top = mix(rgb(0xff4254), rgb(0xd40632), t)
+    mix(mix(top, rgb(0x85001e), t - 1.0), rgb(0x460817), t - 2.0)
+}
+
+priv fn surface(base: RGB, x: f32, y: f32, r: f32) -> RGB {
+    let c = mix(base, rgb(0), 0.22 * std.f32.clamp((r - 86.0) / 52.0, 0.0, 1.0))
+    let a = std.f32.atan2(y, x)
+    if a > -2.576 && a < -1.948 {
+        c = mix(c, rgb(0xffffff), 0.24 * std.f32.clamp((2.75 - std.f32.abs(r - 126.5)) * 2.0, 0.0, 1.0))
+    }
+    if r > 134.75 {
+        let d = (x+y)/274.0
+        let rim = mix(mix(rgb(0x670724), rgb(0xff9aab), -d), rgb(0xff3d53), d)
+        c = mix(c, rim, (r - 134.75) * 2.0)
+        if r > 136.75 { c = mix(c, backdrop(x,y), (r - 136.75) * 2.0) }
+    }
+    c
+}
+
+priv fn make_glass() -> Glass {
+    let n: u64 = 548 * 548 * 4
+    let glass = Glass { empty: Vec.with_capacity(n), full: Vec.with_capacity(n), pixels: Vec.with_capacity(n) }
+    for row in 0..548 {
+        let y = row.to_f32() * 0.5 + 0.25
+        let tint = blood_color(y)
+        for col in 0..548 {
+            let x = col.to_f32() * 0.5 + 0.25
+            let r = radius(x - 137.0, y - 137.0)
+            let dry = surface(rgb(0x220910), x - 137.0, y - 137.0, r)
+            let wet = tint
+            for i in 1..32 {
+                let b = (i % 5 + 2).to_f32() * 0.5
+                let dy = y - (i * 47 % 258).to_f32() - b
+                if std.f32.abs(dy) <= b + 0.75 {
+                    let dx = x - (i * 83 % 267).to_f32() - b
+                    wet = mix(wet, rgb(0xffffff), 0.16 * std.f32.clamp((0.65 - std.f32.abs(radius(dx,dy) - b)) * 2.0, 0.0, 1.0))
+                }
+            }
+            put_pixel(mut glass.empty, dry)
+            put_pixel(mut glass.full, surface(wet, x - 137.0, y - 137.0, r))
+            put_pixel(mut glass.pixels, dry)
+            if r > 137.25 { glass.pixels[glass.pixels.len() - 1] = 0 }
+        }
+    }
+    glass
+}
+
+priv fn wave(x: f32, offset: f32) -> f32 {
+    6.0 * std.f32.sin(x + offset) + 2.0 * std.f32.sin(2.0*x - offset)
+}
+
+priv fn fill_glass(mut glass: Glass, fraction: f32, angle: f32) {
+    let level = 274.0 * (1.0 - 0.86 * fraction)
+    let front: [f32; 548] = [0.0; 548]
+    let back: [f32; 548] = [0.0; 548]
+    for col in 0..548 {
+        let x = col.to_f32() * std.f32.TAU / 548.0
+        front[col] = level + wave(x, angle)
+        back[col] = level - 2.192 + wave(x, angle + 2.4)
+    }
+    let pixels = glass.pixels.items.slice_mut(0, 548*548*4)
+    for row in 0..548 {
+        let y = row.to_f32() * 0.5 + 0.25
+        for col in 0..548 {
+            let i = (row * 548 + col) * 4
+            let dy = y - front[col]
+            for k in 0..3 {
+                pixels[i+k] = if dy > 0.0 { glass.full[i+k] } else { glass.empty[i+k] }
+            }
+            if dy < 1.1 && (y >= back[col] || dy > -1.1) {
+                let x = col.to_f32() * 0.5 - 136.75
+                if radius(x, y - 137.0) < 135.0 {
+                    let base = RGB { r: pixels[i].to_f32(), g: pixels[i+1].to_f32(), b: pixels[i+2].to_f32() }
+                    if dy < 0.0 && y >= back[col] { base = rgb(0xaa072d) }
+                    let c = mix(base, rgb(0xff8994), 0.68 * std.f32.clamp((1.05 - std.f32.abs(dy)) * 2.0, 0.0, 1.0))
+                    pixels[i] = c.r.to_u8()
+                    pixels[i+1] = c.g.to_u8()
+                    pixels[i+2] = c.b.to_u8()
+                }
+            }
+        }
+    }
+}
