@@ -15,7 +15,7 @@
   <a href="#build-and-test">Build from source</a>
 </p>
 
-Pulse is written in Blood. Start a 25-minute focus session in Terminal, watch the blood drain from the dial, and take a break when the bell rings. The Mac window, menu bar, and CLI all share one timer.
+Start a 25-minute focus session in Terminal, watch the blood drain from the dial, and take a break when the bell rings. The Mac window, menu bar, and CLI all share one timer.
 
 ## Menu bar
 
@@ -63,6 +63,14 @@ GitHub Actions runs the build and tests on Apple silicon before publishing the [
 Open the DMG and drag Pulse to Applications. To use the standalone CLI, make the downloaded file executable with `chmod +x pulse-v1.2.3-macos-arm64`, substituting your version. The builds use ad-hoc signing and have no Apple notarization. macOS may block downloaded builds.
 
 For a local packaging check after `make`, run `bash scripts/package-macos.sh v1.2.3`. It writes to `build/releases/v1.2.3/` without creating a tag or publishing anything.
+
+## Blood by Kit Langton
+
+The pun goes all the way down to the compiler. [Blood](https://blood-lang.org/), by [Kit Langton](https://github.com/kitlangton), is a memory-safe programming language with typed effects, a native UI library, and no garbage collector.
+
+Want to see what Blood looks like? Start with [the timer](main.blood). The same code decides when you’ve earned a long break whether you press Space in the Mac app or type `pulse start` in Terminal. Even the [waves and bubbles](reservoir.blood) are drawn in Blood.
+
+Pulse uses [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19). The language is still in early development, so use that version if you’re building along.
 
 ## Build and test
 
