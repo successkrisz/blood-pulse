@@ -1,7 +1,7 @@
 <h1 align="center">🩸 Pulse</h1>
 
 <p align="center">
-  <strong>Everyone needs a bloody Pomodoro app.</strong><br>
+  <strong>Everyone needs a <a href="https://blood-lang.org/">blood</a>y Pomodoro app.</strong><br>
   <em>Pun intended.</em>
 </p>
 
@@ -15,7 +15,7 @@
   <a href="#build-and-test">Build from source</a>
 </p>
 
-Pulse is written in [Blood](https://blood-lang.org/). Start a 25-minute focus session in Terminal, watch the blood drain from the dial, and take a break when the bell rings. The Mac window, menu bar, and CLI all share one timer.
+Pulse is written in Blood. Start a 25-minute focus session in Terminal, watch the blood drain from the dial, and take a break when the bell rings. The Mac window, menu bar, and CLI all share one timer.
 
 ## Menu bar
 
