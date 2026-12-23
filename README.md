@@ -1,0 +1,36 @@
+# Pulse
+
+A blood-themed Pomodoro for Apple silicon Macs. Open the built app with `open build/Pulse.app` or run the CLI from this directory. The app bundles the same Blood executable and can be moved by itself.
+
+```sh
+./build/pulse start
+./build/pulse watch
+```
+
+Ctrl-C stops watching and leaves the countdown running. Use another terminal or the window to control it. Space starts, pauses or resumes in the main window.
+
+| Command | Effect |
+| --- | --- |
+| status | Show the countdown and lifetime focus count. This is the default. |
+| start / pause | Start or resume / freeze the current interval. |
+| reset | Restore the current interval to its full duration and stop. |
+| skip | Move to a short break or back to focus without credit. |
+| focus / short / long | Select and reset a phase. |
+| set 25 5 15 | Set focus, short and long minutes (1–120 each). Reset the current interval. |
+| watch | Follow changes live and sound a terminal bell at completion. |
+| json | Print one snapshot. Phase 0 is focus, 1 short and 2 long. Times are milliseconds. |
+
+After four completed focus sessions, Pulse selects a long break. Each new phase waits for Start. The gear changes durations and the speaker toggles the Mac chime. Leave the app or watch open for live alerts. With both closed, the next launch checks the saved deadline against the system clock. Sleep counts toward the interval. Changing the system clock can affect the countdown.
+
+Data lives in `~/Library/Application Support/PulsePomodoro/timer.json`. Set `PULSE_HOME` to an alternate directory for isolated CLI sessions. Set `NO_COLOR=1` for plain output. If data is unreadable, quit both interfaces and move timer.json aside to start fresh.
+
+## Build and test
+
+Use Apple command line tools and [Blood](https://blood-lang.org/) 0.0.19. Make prefers the workspace compiler at `.tools/.blood/bin/blood`, then looks on PATH.
+
+```sh
+make
+make test
+```
+
+The build uses local ad-hoc signing. The timer, state transactions, command handling, and terminal display live in main.blood. host.c provides clock, sleep, terminal detection, locking and atomic replacement. mac/Pulse.swift uses SwiftUI and AppKit for the native window and reads newline-delimited snapshots from the bundled CLI. The integration suite uses a temporary directory, including intentional invalid input and damaged data cases.

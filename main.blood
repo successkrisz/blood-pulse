@@ -1,0 +1,210 @@
+namespace pulse
+
+priv extern service Host {
+    fn now() -> u64 = "pulse_now"
+    fn wait() = "pulse_wait"
+    fn terminal() -> i32 = "pulse_terminal"
+    fn lock(path: std.ffi.CStr) -> i32 = "pulse_lock"
+    fn unlock(fd: i32) = "pulse_unlock"
+    fn commit(tmp: std.ffi.CStr, path: std.ffi.CStr) -> i32 = "pulse_commit"
+}
+
+@derive(Copy, std.Json)
+priv struct Timer {
+    phase: u64 = 0
+    completed: u64 = 0
+    remaining: u64 = 1500000
+    deadline: u64 = 0
+    focus: u64 = 25
+    short: u64 = 5
+    long: u64 = 15
+    bells: u64 = 0
+}
+
+priv fn duration(t: Timer) -> u64 {
+    let minutes = match t.phase { 0 => t.focus, 1 => t.short, _ => t.long }
+    minutes * 60000
+}
+
+priv fn valid_minutes(n: u64) -> bool { n >= 1 && n <= 120 }
+
+priv fn valid(t: Timer) -> bool {
+    valid_minutes(t.focus) && valid_minutes(t.short) && valid_minutes(t.long)
+        && t.phase < 3 && t.remaining > 0 && t.remaining <= duration(t)
+        && t.completed < 1000000000 && t.bells < 1000000000
+}
+
+priv fn select_phase(mut t: Timer, phase: u64) {
+    t.phase = phase
+    t.deadline = 0
+    t.remaining = duration(t)
+}
+
+// Only elapsed focus intervals earn credit. Each new phase waits for Start.
+priv fn advance(mut t: Timer, finished: bool) {
+    if finished { t.bells += 1 }
+    if t.phase == 0 {
+        if finished { t.completed += 1 }
+        let next = if finished && t.completed % 4 == 0 { 2 } else { 1 }
+        select_phase(mut t, next)
+    } else {
+        select_phase(mut t, 0)
+    }
+}
+
+priv fn update(mut t: Timer, now: u64, action: str) -> bool {
+    let dirty = false
+    if t.deadline > 0 {
+        if now >= t.deadline {
+            advance(mut t, true)
+            dirty = true
+        } else {
+            t.remaining = std.num.min(t.remaining, t.deadline - now)
+        }
+    }
+    match action {
+        "start" => { if t.deadline == 0 { t.deadline = now + t.remaining } },
+        "pause" => { t.deadline = 0 },
+        "reset" => { let phase = t.phase; select_phase(mut t, phase) },
+        "skip" => { if !dirty { advance(mut t, false) } },
+        "focus" => select_phase(mut t, 0),
+        "short" => select_phase(mut t, 1),
+        "long" => select_phase(mut t, 2),
+        _ => return dirty
+    }
+    true
+}
+
+priv fn transact(dir: str, action: str, args: Vec<str>) -> Option<Timer>
+    needs { Host, std.sys.Fs, std.mem.Arena } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.make_dir_all(dir)?
+    let fd = Host.lock(std.ffi.CStr.from_str("$dir/lock")?)
+    if fd < 0 { return .None }
+    defer Host.unlock(fd)
+    let path = "$dir/timer.json"
+    let t: Timer = Timer {}
+    if std.sys.Fs.exists(path)? {
+        t = std.json.decode(std.sys.Fs.read_text(path)?)?
+        if !valid(t) { return .None }
+    }
+    let dirty = update(mut t, Host.now(), action)
+    if action == "set" {
+        t.focus = std.num.parse_u64(args[1]) ?? 0
+        t.short = std.num.parse_u64(args[2]) ?? 0
+        t.long = std.num.parse_u64(args[3]) ?? 0
+        if !valid_minutes(t.focus) || !valid_minutes(t.short) || !valid_minutes(t.long) { return .None }
+        let phase = t.phase
+        select_phase(mut t, phase)
+        dirty = true
+    }
+    if dirty {
+        let tmp = "$dir/timer.tmp"
+        std.sys.write_text(tmp, std.json.encode(t))?
+        if Host.commit(std.ffi.CStr.from_str(tmp)?, std.ffi.CStr.from_str(path)?) != 0 { return .None }
+    }
+    .Some(t)
+}
+
+priv fn pad(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn display(t: Timer, color: bool) -> str {
+    let secs = (t.remaining + 999) / 1000
+    let phase = match t.phase { 0 => "Focus", 1 => "Short break", _ => "Long break" }
+    let status = if t.deadline > 0 { "running" } else if t.remaining == duration(t) { "ready" } else { "paused" }
+    let bar = ""
+    for i in 0..20 {
+        bar.push(if i * duration(t) < 20 * t.remaining { "█" } else { "░" })
+    }
+    let red = if color { "\x1b[1;38;5;197m" } else { "" }
+    let end = if color { "\x1b[0m" } else { "" }
+    "${red}♥ Pulse  $bar$end  $phase  ${pad(secs / 60)}:${pad(secs % 60)}  $status  ·  ${t.completed} done"
+}
+
+priv fn run() -> u8 needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let cmd = if args.is_empty() { "status" } else { args[0].clone() }
+    let commands: Vec<str> = ["status", "start", "pause", "reset", "skip", "focus", "short", "long", "watch", "stream", "json", "set"]
+    if !commands.contains(cmd) || (if cmd == "set" { args.len() != 4 } else { args.len() > 1 }) {
+        std.sys.Stdio.write_out("♥ Pulse  ·  Pomodoro\n  pulse [status|start|pause|reset|skip|focus|short|long|watch|json]\n  pulse set FOCUS SHORT LONG   (1–120 minutes each, resets current phase)\n  watch refreshes until interrupted. Start each phase manually.\n")?
+        return if cmd == "--help" || cmd == "help" || cmd == "-h" { 0 } else { 2 }
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dir = std.sys.Env.var("PULSE_HOME") ?? "$home/Library/Application Support/PulsePomodoro"
+    let color = std.sys.Env.var("NO_COLOR").is_none() && Host.terminal() == 1
+    let last = ""
+    let bells: Option<u64> = .None
+    loop {
+        let result = provide { std.mem.Arena } { transact(dir, cmd, args) ?? .None }
+        let .Some(t) = result else {
+            std.sys.Stdio.eprintln("Pulse: check timer data and permissions in $dir and use durations of 1–120 minutes.")
+            return 1
+        }
+        if cmd == "json" { std.sys.Stdio.write_out("${std.json.encode(t)}\n")?; return 0 }
+        if cmd == "stream" {
+            std.sys.Stdio.write_out("${std.json.encode(t)}\n")?
+            Host.wait()
+            continue
+        }
+        let line = display(t, color)
+        if cmd != "watch" { std.sys.Stdio.write_out("$line\n")?; return 0 }
+        if bells is .Some(previous) {
+            if previous != t.bells { std.sys.Stdio.write_out("\x07\n♥ Interval complete\n")? }
+        }
+        bells = .Some(t.bells)
+        if line != last {
+            if Host.terminal() == 1 { std.sys.Stdio.write_out("\r$line        \r")? }
+            else { std.sys.Stdio.write_out("$line\n")? }
+            last = move line
+        }
+        Host.wait()
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    provide { Host } { run()? }
+}
+
+test "repeated start keeps deadline and pause freezes milliseconds" {
+    let t = Timer {}
+    update(mut t, 100, "start")
+    update(mut t, 900, "start")
+    assert t.deadline == 1500100
+    update(mut t, 1100, "pause")
+    assert t.remaining == 1499000
+    update(mut t, 8000, "start")
+    assert t.deadline == 1507000
+    update(mut t, 1506999, "status")
+    assert t.remaining == 1
+    assert display(t, false).contains("00:01")
+    update(mut t, 1507000, "status")
+    assert t.phase == 1 && t.deadline == 0 && t.remaining == 300000
+}
+
+test "four completed sessions earn a long break, even after sleep" {
+    let t = Timer {}
+    for i in 1..=4 {
+        update(mut t, 0, "start")
+        assert update(mut t, 9999999, "status")
+        assert !update(mut t, 9999999, "status")
+        assert t.completed == i
+        assert t.phase == (if i == 4 { 2 } else { 1 })
+        update(mut t, 0, "start")
+        update(mut t, 9999999, "status")
+        assert t.phase == 0 && t.deadline == 0
+    }
+    assert t.bells == 8
+}
+
+test "skip and reset never earn credit" {
+    let t = Timer { completed: 3, short: 2 }
+    update(mut t, 0, "start")
+    update(mut t, 1, "skip")
+    assert t.completed == 3 && t.remaining == 120000
+    update(mut t, 2, "start")
+    update(mut t, 900, "reset")
+    assert t.deadline == 0 && t.remaining == 120000 && t.bells == 0
+    update(mut t, 999, "long")
+    assert t.remaining == 900000
+    update(mut t, 1000, "skip")
+    assert t.phase == 0
+}

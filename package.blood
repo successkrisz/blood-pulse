@@ -1,0 +1,6 @@
+Package {
+    name: "pulse"
+    version: "0.1.0"
+    entry: "pulse.main"
+    ffi: Ffi { symbols: ["pulse_*"], common: Link { c_sources: ["host.c"] } }
+}
