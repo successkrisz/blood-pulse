@@ -20,3 +20,9 @@ test: build/pulse
 	$(BLOOD) lint pulse
 	$(BLOOD) test
 	sh tests.sh
+
+.PHONY: test-status
+test-status:
+	mkdir -p build
+	clang -fobjc-arc -framework AppKit mac/status_tests.m host.c -o build/status-tests
+	build/status-tests

@@ -2,6 +2,14 @@
 
 A blood-themed Pomodoro for Apple silicon Macs. Open the native Blood UI with `open build/Pulse.app` or run the CLI from this directory. The self-contained app can be moved by itself. Both interfaces use the same compiled Blood code and saved timer.
 
+## Menu bar
+
+While Pulse is running, a drop and the time remaining appear in the macOS menu bar. Click the countdown to see the current phase and start, pause, resume, reset, or skip it. The timer controls are disabled while you edit session lengths.
+
+Closing the window with the red button or ⌘W keeps the timer and alerts running. Choose **Show Pulse** from the countdown menu or click the Dock icon to reopen the window. Choose **Quit Pulse** to exit the app and remove the menu bar item. Quit leaves an active deadline saved.
+
+## CLI
+
 ```sh
 ./build/pulse start
 ./build/pulse watch
@@ -33,6 +41,8 @@ make
 make test
 ```
 
+Run `make test-status` from a logged-in Mac session to check native menu bar registration, countdown formatting, and control actions. It uses a temporary status item and leaves your saved timer untouched.
+
 The build uses local ad-hoc signing and requires no Swift compiler. The executable detects the app bundle at launch. In the Mac app it opens a Blood `ui.Window` and runs the timer in-process. In a terminal it runs the CLI.
 
 | File | Responsibility |
@@ -41,7 +51,7 @@ The build uses local ad-hoc signing and requires no Swift compiler. The executab
 | `gui.blood` | Blood UI scene, event handling, drawing schedule and state synchronization |
 | `panel.blood` | Native controls, accessibility labels, keyboard shortcuts, dial ticks and settings |
 | `reservoir.blood` | Retina background, glass, liquid animation and bubbles |
-| `mac/system.m` | macOS bundle detection, window flags, sound preferences, Reduce Motion and alerts |
+| `mac/system.m` | macOS menu bar item, bundle detection, window flags, sound preferences, Reduce Motion and alerts |
 | `host.c` | Clock, sleep, terminal detection, file locking and atomic replacement |
 
 The Blood tests exercise the timer and native scene with a headless window. The CLI integration suite uses a temporary directory, including intentional invalid input and damaged data cases.

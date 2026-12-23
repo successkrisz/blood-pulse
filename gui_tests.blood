@@ -39,3 +39,12 @@ test "native clock rounds up and supports three-digit minutes" {
     assert clock_text(Timer { remaining: 7200000 }) == "120:00"
     assert remaining_fraction(Timer { remaining: 750000 }) == 0.5
 }
+
+test "status menu commands use the same actions as the main window" {
+    assert menu_command(1) == .Some(Action.Start)
+    assert menu_command(2) == .Some(Action.Reset)
+    assert menu_command(3) == .Some(Action.Skip)
+    assert menu_command(0).is_none()
+    assert menu_command(4).is_none()
+    assert menu_command(5).is_none()
+}

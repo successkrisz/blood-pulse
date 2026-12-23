@@ -79,10 +79,28 @@ priv fn handle(mut s: Panel, dir: str, msg: Action) needs { Host, std.sys.Fs } {
     refresh(mut s, dir, command, true)
 }
 
+priv fn menu_command(tag: i32) -> Option<Action> {
+    match tag {
+        1 => .Some(.Start)
+        2 => .Some(.Reset)
+        3 => .Some(.Skip)
+        _ => .None
+    }
+}
+
+priv fn publish_status(s: Panel) needs { Host } {
+    let t = s.timer
+    let blocked: i32 = if s.error { 2 } else if s.settings { 1 } else { 0 }
+    let paused: i32 = if t.deadline == 0 && t.remaining < duration(t) { 1 } else { 0 }
+    Host.status(t.phase, (t.remaining + 999) / 1000, if s.error { 0 } else { t.deadline }, paused, blocked)
+}
+
 priv fn gui() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, Host } {
     let sh = ui.Window.open(430.0, 666.0, "Pulse", .Dark, .Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
+    defer Host.remove_status()
+    let visible = true
     let _ = sh.font(16, ".AppleSystemUIFontSerif", 2)
     let _ = sh.font(17, ".AppleSystemUIFontRounded", 1)
     let _ = sh.font_features(17, "tnum")
@@ -117,29 +135,56 @@ priv fn gui() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, Host } {
             if !panel.error { refresh(mut panel, dir, "status", true) }
             dirty = dirty || previous != panel.timer || panel.error
         }
+        let tag = Host.menu_action()
+        if tag == 5 { break }
+        if tag == 4 {
+            visible = true
+            sh.set_visible(true)
+            dirty = true
+        }
+        if menu_command(tag) is .Some(action) { panel.actions.push(action) }
         if !panel.actions.is_empty() {
             let actions = std.mem.take(mut panel.actions)
             for msg in actions { handle(mut panel, dir, msg) }
             dirty = true
         }
-        let animate = panel.timer.deadline != 0 && !reduced && !panel.error
-        if dirty || (animate && now >= next_frame) {
+        if dirty { publish_status(panel) }
+        let animate = visible && panel.timer.deadline != 0 && !reduced && !panel.error
+        if visible && (dirty || (animate && now >= next_frame)) {
             let angle = if animate { (now % 448799).to_f32() * 0.0014 } else { 0.4 }
             fill_glass(mut glass, remaining_fraction(panel.timer), angle)
             panel.glass = sh.replace_image(panel.glass, glass.pixels.view_of(), 548, 548)
             scene.invalidate()
-            dirty = false
             next_frame = now + 42
         }
-        let frame = scene.step_host(panel, mut sh)
-        if !(frame is .Idle) || sh.has_pending_submit() {
-            let _ = sh.present(mut scene, frame, scene.wants_frame())
+        dirty = false
+        if visible {
+            let frame = scene.step_host(panel, mut sh)
+            if !(frame is .Idle) || sh.has_pending_submit() {
+                let _ = sh.present(mut scene, frame, scene.wants_frame())
+            }
         }
         let wake = if animate { std.num.min(next_frame, next_sync) } else { next_sync }
         let after = Host.now()
         let wait = if wake > after { std.num.min(wake - after, 200) } else { 0 }
         let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
-        if !sh.poll_inputs(wait, mut into, mut scene, mut panel, ui.OutlineText {}) { break }
+        let count = sh.poll_window(wait, mut into, mut scene, ui.OutlineText {})
+        for i in 0..count {
+            let ev = into[i]
+            if ev.kind == ui.engine.EV_QUIT {
+                if (ev.mods & ui.QUIT_APP) != 0 { return 0 }
+                visible = false
+                panel.settings = false
+                sh.set_visible(false)
+                dirty = true
+            } else if ev.kind == ui.EV_REOPEN {
+                visible = true
+                sh.set_visible(true)
+                dirty = true
+            } else if visible && !sh.route_event(ev, mut scene, mut panel) {
+                return 0
+            }
+        }
     }
     0
 }
