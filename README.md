@@ -32,6 +32,21 @@ After four completed focus sessions, Pulse selects a long break. Each new phase 
 
 Data lives in `~/Library/Application Support/PulsePomodoro/timer.json`. Set `PULSE_HOME` to an alternate directory for isolated CLI sessions. Set `NO_COLOR=1` for plain output. If data is unreadable, quit both interfaces and move timer.json aside to start fresh.
 
+## Releases
+
+Push a new semantic version tag on a commit containing the release workflow. Both `v1.2.3` and `1.2.3` work. Tags such as `v1.2.3-rc.1` create GitHub prereleases.
+
+```sh
+git tag -a v1.2.3 -m "Pulse 1.2.3"
+git push origin v1.2.3
+```
+
+GitHub Actions runs the build and tests on Apple silicon before publishing the [release](https://github.com/successkrisz/blood-pulse/releases). Each release includes a DMG, a standalone macOS arm64 CLI, and `SHA256SUMS.txt`. To verify both downloads, place all three files in one directory and run `shasum -a 256 -c SHA256SUMS.txt` there.
+
+Open the DMG and drag Pulse to Applications. To use the standalone CLI, make the downloaded file executable with `chmod +x pulse-v1.2.3-macos-arm64`, substituting your version. The builds use ad-hoc signing and have no Apple notarization. macOS may block downloaded builds.
+
+For a local packaging check after `make`, run `bash scripts/package-macos.sh v1.2.3`. It writes to `build/releases/v1.2.3/` without creating a tag or publishing anything.
+
 ## Build and test
 
 Use Apple command line tools and [Blood](https://blood-lang.org/) 0.0.19. Make prefers the workspace compiler at `.tools/.blood/bin/blood`, then looks on PATH. The first build requires network access to fetch the official Blood UI dependencies pinned in `package.lock`.

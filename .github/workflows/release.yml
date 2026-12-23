@@ -1,0 +1,57 @@
+name: Release Pulse
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Validate version tag
+        id: tag
+        run: bash scripts/release-version.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Install Blood 0.0.19
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/anomalyco/blood/2d107f137191b2c89b36998034017627a48fbf34/tools/install/install.sh -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Build and test
+        run: |
+          blood --version
+          blood pkg fetch
+          make
+          make test
+
+      - name: Package and verify DMG and CLI
+        run: bash scripts/package-macos.sh "$GITHUB_REF_NAME"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+        run: |
+          cd "build/releases/$GITHUB_REF_NAME"
+          asset_version=${GITHUB_REF_NAME//+/_}
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "Pulse $GITHUB_REF_NAME" --prerelease="$PRERELEASE" \
+            --notes "For Apple silicon Macs. The app is ad-hoc signed and has not been notarized by Apple. For the standalone CLI, run chmod +x on the downloaded binary." \
+            "Pulse-$asset_version-macos-arm64.dmg" \
+            "pulse-$asset_version-macos-arm64" SHA256SUMS.txt
